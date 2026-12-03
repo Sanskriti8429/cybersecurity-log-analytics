@@ -1,0 +1,95 @@
+{
+  "_note": "Static research results shown on the Detection, ML and Experiments pages. Edit the numbers here; the dashboard reads this file on every refresh. Leave scalability / latency as null until the experiments have been run.",
+  "dataset": {
+    "rows": 2830000,
+    "attack_types": 13,
+    "trees": 100
+  },
+  "rules": {
+    "rule_a_recall": 66.5,
+    "all_rules_recall": 95.3,
+    "rule_a_false_positives": 11,
+    "all_rules_false_positives": 20,
+    "slow_distributed_missed_by_a": "301 of 301"
+  },
+  "ml": {
+    "baseline": {
+      "accuracy": 0.985,
+      "weighted_f1": 0.984,
+      "macro_f1": 0.665
+    },
+    "weighted": {
+      "accuracy": 0.972,
+      "weighted_f1": 0.979,
+      "macro_f1": 0.732
+    }
+  },
+  "rules_vs_ml": [
+    {
+      "attack": "Port scan",
+      "rule": {
+        "precision": 0.005,
+        "recall": 1.0
+      },
+      "ml": {
+        "precision": 0.5,
+        "recall": 1.0
+      }
+    },
+    {
+      "attack": "SSH brute force",
+      "rule": {
+        "precision": 0.5,
+        "recall": 1.0
+      },
+      "ml": {
+        "precision": 0.167,
+        "recall": 1.0
+      }
+    },
+    {
+      "attack": "FTP brute force",
+      "rule": {
+        "precision": 0.5,
+        "recall": 1.0
+      },
+      "ml": {
+        "precision": 1.0,
+        "recall": 1.0
+      }
+    }
+  ],
+  "scalability": {
+    "rows": 2830743,
+    "runs": [
+      {
+        "events": 2830743,
+        "workers": 1,
+        "cores": 2,
+        "seconds": 9.55
+      },
+      {
+        "events": 2830743,
+        "workers": 2,
+        "cores": 4,
+        "seconds": 11.79
+      },
+      {
+        "events": 2830743,
+        "workers": 3,
+        "cores": 6,
+        "seconds": 16.12
+      }
+    ]
+  },
+  "streaming": {
+    "batch": {
+      "latency_seconds": 71.16,
+      "scope": "whole pipeline: produce, Kafka, HDFS, rules"
+    },
+    "streaming": {
+      "latency_seconds": 5.4,
+      "scope": "Kafka arrival to MongoDB write (mean)"
+    }
+  }
+}
