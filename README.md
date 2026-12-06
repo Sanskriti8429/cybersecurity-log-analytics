@@ -1,69 +1,119 @@
 # Cybersecurity Log Analytics
 
-A Big Data platform that ingests security logs as a stream, stores them durably, and detects brute-force logins and port scans at scale with Apache Spark. It compares rule-based and machine learning detection, batch and streaming processing, and how the system scales, and shows the alerts on an interactive web dashboard.
+Detects brute-force logins and port scans in large volumes of security logs using Apache Spark, and compares rule-based and machine learning detection, batch and streaming processing, and how the system scales.
 
 ![Dashboard demo](docs/demo.gif)
 
-## Overview
+## How it works
 
-Servers and firewalls write millions of log lines a day, far more than one machine or one analyst can review. This project builds the whole pipeline end to end:
+Logs come from a labelled generator, real attacks from a Kali lab, and the public CICIDS2017 dataset. Kafka carries them to Spark, which detects attacks, saves alerts in MongoDB and shows them on a web dashboard. Ground-truth labels let every detector be scored.
 
-1. **Generate** logs: a labelled synthetic generator, real attacks from a Kali Linux lab (Hydra and Nmap), and the public CICIDS2017 dataset.
-2. **Stream** them through Kafka and **store** them in HDFS.
-3. **Detect** attacks with Spark: threshold rules (batch and streaming) and a Random Forest model (MLlib).
-4. **Save** the alerts in MongoDB and **show** them on a dashboard.
-5. **Measure** it all against ground-truth labels: precision, recall, F1, latency and scalability.
+```mermaid
+flowchart LR
+    subgraph SRC["Sources"]
+        K["Kali lab<br/>Hydra and Nmap"]
+        G["Log generator<br/>auth and firewall"]
+        C["CICIDS2017<br/>public dataset"]
+    end
 
-## Architecture
+    P["Kafka producers"]
+    KB[("Kafka<br/>topics")]
+    H[("HDFS<br/>raw logs")]
 
-![Architecture](docs/images/architecture.png)
+    subgraph SPARK["Apache Spark"]
+        SS["Structured Streaming<br/>hot path"]
+        SB["Batch jobs<br/>cold path"]
+        ML["MLlib<br/>Random Forest"]
+    end
 
-Kafka feeds two paths. The **hot path** (Spark Structured Streaming) raises alerts within seconds. The **cold path** stores logs in HDFS first and processes them in batch, which is what the evaluation and the ML training use. Both write detections to MongoDB.
+    D{{"Detection<br/>rules A, B, C, port scan + ML"}}
+    M[("MongoDB<br/>alerts")]
+    W["Web dashboard"]
 
-## Dashboard
+    K --> P
+    G --> P
+    P --> KB
+    KB -->|live| SS
+    KB -->|archive| H
+    C --> H
+    H --> SB
+    H --> ML
+    SS --> D
+    SB --> D
+    ML --> D
+    D --> M
+    M --> W
 
-The dashboard is a static web page (`dashboard/`) served by a small Python server that reads alerts live from MongoDB. It needs no internet connection and has no external libraries.
+    AN(["Security analyst"]) -.-> W
+    RS(["Researcher"]) -.-> SB
+    OP(["Operator"]) -.-> KB
 
-![Overview](docs/images/overview.png)
+    classDef src fill:#d1fae5,stroke:#059669,color:#064e3b
+    classDef bus fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+    classDef store fill:#fef3c7,stroke:#d97706,color:#78350f
+    classDef proc fill:#fce7f3,stroke:#db2777,color:#831843
+    classDef det fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+    classDef out fill:#ffe4e6,stroke:#e11d48,color:#881337
+    classDef actor fill:#ffffff,stroke:#64748b,color:#0f172a,stroke-dasharray: 4 3
+    class K,G,C src
+    class P,KB bus
+    class H store
+    class SS,SB,ML proc
+    class D det
+    class M,W out
+    class AN,RS,OP actor
+```
 
-- **Overview:** a plain-language summary, four headline numbers, and an attack timeline with one row per attacker and one bubble per alert. Filter by risk, rule or IP. **Replay attack** replays the alerts in order.
-- **Attackers:** every flagged IP, sortable, with its pattern over time. Clicking an IP opens a panel that explains in plain words how dangerous it is.
-- **Detection rules:** the four rules and a switch that shows what changes when Rules B and C are added to Rule A.
-- **Rules vs ML:** model quality and a head-to-head precision and recall comparison for each attack type.
-- **Pipeline:** an animated, clickable diagram of how a log line travels to the dashboard.
-- **Experiments:** the scalability and batch-vs-streaming results.
-
-![Attacker detail](docs/images/attacker_detail.png)
-
-| | |
-|---|---|
-| ![Detection rules](docs/images/detection.png) | ![Rules vs ML](docs/images/ml.png) |
-| ![Pipeline](docs/images/pipeline.png) | ![Experiments](docs/images/experiments.png) |
-
-> The screenshots and the GIF are regenerated from your own data with `python docs/capture_demo.py` while the dashboard is running.
+Kafka feeds two paths: a **hot path** (Spark Structured Streaming) that raises alerts within seconds, and a **cold path** that stores logs in HDFS first and processes them in batch. Batch is used for evaluation and ML training.
 
 ## Detection
 
-| Rule | Logic | Catches |
+| Rule | Triggers when | Catches |
 |---|---|---|
 | A | 10+ failed logins from one IP in 60 s | Fast brute force |
 | B | 20+ failed logins from one IP in 10 min | Slow brute force |
 | C | 20+ failures on one account from 5+ IPs in 60 s | Distributed attacks |
 | Port scan | 15+ distinct ports from one IP in a window | Reconnaissance |
 
-The ML detector is a Spark MLlib Random Forest (100 trees, 13 attack types) trained on about 2.83 million CICIDS2017 flows.
+The ML detector is a Spark MLlib Random Forest trained on about 2.83 million CICIDS2017 flows.
+
+## Dashboard
+
+A single-page web app served by a small Python server that reads alerts live from MongoDB. No internet connection or external libraries needed.
+
+![Overview](docs/images/overview.png)
+
+- **Overview:** plain-language summary, key numbers, and an attack timeline you can filter and replay
+- **Attackers:** every flagged IP, with a panel explaining how dangerous it is
+- **Detection rules, Rules vs ML, Pipeline, Experiments:** the methods and results behind the project
+
+<details>
+<summary>More screenshots</summary>
+
+![Attacker detail](docs/images/attacker_detail.png)
+![Detection rules](docs/images/detection.png)
+![Rules vs ML](docs/images/ml.png)
+![Pipeline](docs/images/pipeline.png)
+![Experiments](docs/images/experiments.png)
+
+</details>
 
 ## Results
 
-All numbers come from the scripts in `spark_jobs/`.
+- Combining Rules A, B and C reached **F1 0.965** (precision 0.977, recall 0.953). Rule A alone caught 66.5% of attacks and none of the slow or distributed ones.
+- Hydra and Nmap attacks from the Kali lab were flagged by the rules.
+- No single port-scan threshold separates a real scanner from busy benign hosts, which is where ML helps.
+- Streaming raised its first alert in **5.4 s**, against **71.2 s** for the full batch pipeline.
+- On 2.83M rows, more workers were **slower** (9.6 s, 11.8 s, 16.1 s for 1, 2 and 3 workers).
 
-**Brute force, synthetic data (A + B + C combined)**
+<details>
+<summary>Full results tables</summary>
+
+**Brute force, synthetic data (A + B + C)**
 
 | TP | FP | FN | Precision | Recall | F1 |
 |---|---|---|---|---|---|
 | 860 | 20 | 42 | 0.977 | 0.953 | 0.965 |
-
-Rule A alone had a recall of 66.5% and missed every slow and distributed attack (0 of 301). Adding Rules B and C raised recall to 95.3% for 9 more false alarms.
 
 **Port scan window size (synthetic data)**
 
@@ -72,9 +122,16 @@ Rule A alone had a recall of 66.5% and missed every slow and distributed attack 
 | 1 min, slide 10 s | 1.000 | 0.897 | 5 of 7 |
 | 5 min, slide 30 s | 1.000 | 1.000 | 7 of 7 |
 
-**Real attacks from the Kali lab:** Hydra SSH brute force (301 passwords) was flagged by Rule A in all three windows and by Rule B. Nmap `-sT` over ports 1 to 1000 was flagged by the port-scan rule.
+**Port-scan threshold sweep (CICIDS2017, 1 scanner vs 17,004 benign IPs)**
 
-**Port-scan threshold sweep (CICIDS2017, one real scanner against 17,004 benign IPs):** no threshold separates them. The scanner peaked at 999 ports/min while the busiest benign host reached 1,894. A threshold of 15 caught the scanner but flagged 447 benign IPs; a threshold of 1000 missed the scanner.
+| Threshold | Scanner caught | Benign IPs flagged |
+|---|---|---|
+| 15 | 1 of 1 | 447 |
+| 50 | 1 of 1 | 55 |
+| 100 | 1 of 1 | 17 |
+| 200 | 1 of 1 | 7 |
+| 500 | 1 of 1 | 4 |
+| 1000 | 0 of 1 | 2 |
 
 **Machine learning (CICIDS2017)**
 
@@ -94,13 +151,7 @@ Rule A alone had a recall of 66.5% and missed every slow and distributed attack 
 | FTP Patator | Rule | 0.500 | 1.000 |
 | FTP Patator | ML | 1.000 | 1.000 |
 
-**Batch vs streaming latency**
-
-| Metric | Batch | Streaming |
-|---|---|---|
-| Time to first alert | 71.16 s | 5.40 s (mean) |
-
-**Scalability (2.83M rows, rule-style aggregation)**
+**Scalability (2.83M rows)**
 
 | Workers | Cores | Time |
 |---|---|---|
@@ -108,50 +159,46 @@ Rule A alone had a recall of 66.5% and missed every slow and distributed attack 
 | 2 | 4 | 11.79 s |
 | 3 | 6 | 16.12 s |
 
-### Limitations
+</details>
 
-- **Scalability:** only one data size (2.83M rows) was tested, on one laptop where every worker shares the same hardware. More workers were slower here, most likely because coordination cost outweighs the gain on data this small. A speed-up would need larger data or separate machines.
-- **Batch vs streaming:** the two timings cover different spans. Batch covers the whole pipeline (produce, Kafka, HDFS, rules); streaming covers Kafka arrival to the MongoDB write. Treat the gap as indicative, not like-for-like.
-- **Rules vs ML:** each CICIDS2017 attack type has a single real attacker IP, so recall is always 1.0 and precision rests on very few flagged IPs.
+**Limitations**
+
+- Scalability was tested at one data size on one laptop, so all workers share the same hardware. Larger data or separate machines are needed to show a speed-up.
+- The batch and streaming timings cover different spans (whole pipeline versus Kafka to MongoDB), so the gap is indicative, not like-for-like.
+- Each CICIDS2017 attack type has a single real attacker IP, so recall is always 1.0 and precision rests on very few IPs.
 
 ## Tech Stack
 
 - **Ingestion:** Apache Kafka
-- **Storage:** Hadoop HDFS (1 NameNode, 2 DataNodes, replication 2)
-- **Processing:** Apache Spark, PySpark, Spark Structured Streaming, Spark MLlib
+- **Storage:** Hadoop HDFS
+- **Processing:** Apache Spark, PySpark, Structured Streaming, MLlib
 - **Results store:** MongoDB
-- **Dashboard:** HTML, CSS and JavaScript, served by a small Python server
+- **Dashboard:** HTML, CSS, JavaScript, served by Python
 - **Attack simulation:** Kali Linux (Nmap, Hydra)
-- **Infrastructure:** Docker, Docker Compose
+- **Infrastructure:** Docker Compose
 - **Language:** Python
 
 ## Repository Structure
 
 ```
 docker/        Docker Compose files and service configuration
-ingestion/     Log generators and Kafka producers
+ingestion/     Log generator and Kafka producers
 spark_jobs/    Batch, streaming, ML and evaluation jobs
-dashboard/     Web dashboard (index.html, style.css, charts.js, pages.js, app.js,
-               results.json) and serve.py
+dashboard/     Web dashboard and serve.py
 lab/           Kali and SSH target lab setup
-data/          Sample data (large files are git-ignored)
-experiments/   Benchmarks and evaluation scripts
-docs/          Screenshots, demo GIF, architecture diagram, capture script
+docs/          Screenshots and demo GIF
 ```
 
 ## Run the demo
 
-Start the stack from `docker/`:
-
-```
-docker compose up -d
-```
-
-Send logs into Kafka, then run Spark jobs inside the Spark container, for example:
-
-```
+```bash
+cd docker && docker compose up -d && cd ..
 python ingestion/kafka_producer.py
+```
 
+Spark jobs run inside the Spark container, because the HDFS host `namenode` only exists inside Docker's network:
+
+```bash
 docker exec -it spark-master /opt/spark/bin/spark-submit \
   --master spark://spark-master:7077 \
   --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.3 \
@@ -160,52 +207,19 @@ docker exec -it spark-master /opt/spark/bin/spark-submit \
   /opt/spark-jobs/kafka_to_hdfs.py
 ```
 
-The other jobs run the same way, with a different script name: `detect_brute_force.py`, `evaluate_rules_v2.py`, `stream_brute_force_mongo.py`, `train_rf.py`, `compare_rules_vs_ml.py`, `benchmark_scalability.py`, `measure_streaming_latency.py`. Spark jobs must run inside the container, because the HDFS host name `namenode` only exists inside Docker's network.
+Run the other jobs the same way: `detect_brute_force.py`, `evaluate_rules_v2.py`, `stream_brute_force_mongo.py`, `train_rf.py`, `compare_rules_vs_ml.py`, `benchmark_scalability.py`, `measure_streaming_latency.py`.
 
 Then start the dashboard and open <http://localhost:8000>:
 
-```
+```bash
 python dashboard/serve.py
 ```
 
-Useful pages: Spark at <http://localhost:8080> and HDFS at <http://localhost:9870>. MongoDB is on port 27018.
-
 ## Roadmap
 
-### Foundation
-- [x] Repository created
-- [x] README, `.gitignore` and `requirements.txt`
-
-### Infrastructure
-- [x] MongoDB
-- [x] Kafka
-- [x] Spark cluster (master and workers)
-- [x] HDFS (namenode and datanodes)
-- [x] Full stack verified end to end
-
-### Data
-- [x] Synthetic log generator
-- [x] Attack simulation with Kali tools
-- [x] Public labeled datasets integrated
-- [x] Kafka ingestion and HDFS storage
-
-### Detection
-- [x] Rule-based detection (batch)
-- [x] Rule-based detection (streaming)
-- [x] ML-based detection
-- [x] Alert storage in MongoDB
-
-### Evaluation
-- [x] Scalability benchmarks
-- [x] Batch vs streaming comparison
-- [x] Rule-based vs ML comparison
-- [x] Reproducible experiment results
-
-### Dashboard
-- [x] Live alerts and threat overview
-- [x] Attack trends and top sources
-
-### Research
-- [ ] Literature review (20 papers)
-- [ ] Research gap and objectives
-- [ ] Paper draft
+- [x] Infrastructure: Kafka, HDFS, Spark, MongoDB
+- [x] Data: generator, Kali attacks, CICIDS2017, Kafka and HDFS ingestion
+- [x] Detection: rules (batch and streaming), ML, alert storage
+- [x] Evaluation: scalability, batch vs streaming, rules vs ML
+- [x] Dashboard: live alerts, threat overview, trends, top sources
+- [ ] Research: literature review, gap and objectives, paper draft
