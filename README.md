@@ -222,4 +222,3 @@ python dashboard/serve.py
 - [x] Detection: rules (batch and streaming), ML, alert storage
 - [x] Evaluation: scalability, batch vs streaming, rules vs ML
 - [x] Dashboard: live alerts, threat overview, trends, top sources
-- [ ] Research: literature review, gap and objectives, paper draft
